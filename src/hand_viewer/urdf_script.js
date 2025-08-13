@@ -268,22 +268,78 @@ class ProfessionalURDFViewer {
         this.updateStatus(`Loaded ${files.length} potential mesh files for lookup.`, 'success');
     }
 
+    // ADDED: New function to automatically load the SO-ARM100 robot
+    async loadSOARM100() {
+    this.updateStatus('Automatically loading SO-ARM100...', 'loading');
 
+    // CORRECTED: Added '/public' to the beginning of the path
+    const urdfPath = '/public/assets/SO-ARM100-main/urdf/so101_new_calib.urdf';
 
+    // CORRECTED: Added '/public' to all mesh paths
+    const meshFilesMap = new Map([
+        ['base_motor_holder_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/base_motor_holder_so101_v1.stl'],
+        ['base_so101_v2.stl', '/public/assets/SO-ARM100-main/meshes/base_so101_v2.stl'],
+        ['motor_holder_so101_base_v1.stl', '/public/assets/SO-ARM100-main/meshes/motor_holder_so101_base_v1.stl'],
+        ['motor_holder_so101_wrist_v1.stl', '/public/assets/SO-ARM100-main/meshes/motor_holder_so101_wrist_v1.stl'],
+        ['moving_jaw_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/moving_jaw_so101_v1.stl'],
+        ['rotation_pitch_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/rotation_pitch_so101_v1.stl'],
+        ['sts3215_03a_no_horn_v1.stl', '/public/assets/SO-ARM100-main/meshes/sts3215_03a_no_horn_v1.stl'],
+        ['sts3215_03a_v1.stl', '/public/assets/SO-ARM100-main/meshes/sts3215_03a_v1.stl'],
+        ['under_arm_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/under_arm_so101_v1.stl'],
+        ['upper_arm_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/upper_arm_so101_v1.stl'],
+        ['waveshare_mounting_plate_so101_v2.stl', '/public/assets/SO-ARM100-main/meshes/waveshare_mounting_plate_so101_v2.stl'],
+        ['wrist_roll_follower_so101_v1.stl', '/public/assets/SO-ARM100-main/meshes/wrist_roll_follower_so101_v1.stl'],
+        ['wrist_roll_pitch_so101_v2.stl', '/public/assets/SO-ARM100-main/meshes/wrist_roll_pitch_so101_v2.stl']
+    ]);
 
+    // Pre-populate the meshFiles map with objects containing URLs
+    this.meshFiles.clear();
+    for (const [filename, url] of meshFilesMap.entries()) {
+        const dummyFile = { name: filename, url: url };
+        this.meshFiles.set(filename, dummyFile);
+        this.meshFiles.set(filename.split('.').slice(0, -1).join('.'), dummyFile);
+    }
 
-    //new code 
+    try {
+        // Fetch the URDF file from the server
+        const response = await fetch(urdfPath);
+        if (!response.ok) throw new Error(`Failed to fetch URDF: ${response.statusText}`);
+        const urdfContent = await response.text();
 
+        // Clear previous robot if any
+        if (this.robot) {
+            this.scene.remove(this.robot);
+        }
+        this.robot = new THREE.Group();
+        this.robot.name = "Robot_Root";
+        this.scene.add(this.robot);
+        this.joints = {};
+        this.links = {};
+        this.jointControls = {};
+        this.axesHelpers.forEach(helper => helper.parent.remove(helper));
+        this.axesHelpers = [];
+        this.loadedGeometries.clear();
 
+        // Parse the fetched URDF content
+        await this.parseURDF(urdfContent);
 
+        // Rotate the entire robot to stand it up correctly
+        this.robot.rotation.x = -Math.PI / 2;
 
+        this.updateStatus('SO-ARM100 loaded successfully!', 'success');
+        
+        // Show joint controls
+        if (Object.keys(this.joints).length > 0) {
+            document.getElementById('jointSection').style.display = 'block';
+        }
 
-
-
-
-    
+        this.fitCameraToObject();
+    } catch (err) {
+        console.error('Error auto-loading SO-ARM100:', err);
+        this.updateStatus('Error loading SO-ARM100: ' + err.message, 'error');
+    }
+}
     // In urdf_script.js, inside ProfessionalURDFViewer class
-
     async loadRobot() {
         const urdfFile = document.getElementById('urdfInput').files[0];
         if (!urdfFile) {
@@ -318,23 +374,8 @@ class ProfessionalURDFViewer {
             const urdfContent = await this.readFile(urdfFile);
             await this.parseURDF(urdfContent);
     
-            // --- OPTION 1: Set Initial Joint Pose (More granular, requires setInitialRobotPose() method) ---
-            // Uncomment the line below if you want to set specific joint angles to articulate the robot.
-            // You'll need to define the setInitialRobotPose() method in your class.
-            // this.setInitialRobotPose();
-            // -------------------------------------------------------------------------------------------------
-    
-            // --- OPTION 2: Apply Universal Rotation to the Entire Robot (Less granular, simpler) ---
-            // This rotates the whole robot group. Useful for correcting overall orientation (e.g., standing it up).
-            // Experiment with the rotation axis (x, y, or z) and the angle (in radians).
-            // Common examples:
-            // this.robot.rotation.x = -Math.PI / 2; // Rotate -90 degrees around X-axis (if robot is flat on its back)
-            // this.robot.rotation.y = Math.PI;    // Rotate 180 degrees around Y-axis (if robot is facing wrong way)
-            // this.robot.rotation.z = Math.PI / 2; // Rotate 90 degrees around Z-axis
-            this.robot.rotation.x = -Math.PI / 2; // Example: Try this for -90 degrees around X. Adjust as needed.
-            // You might also need to adjust its global position if the rotation causes it to go below the ground plane:
-            // this.robot.position.y = 0.5; // Example: move it up by 0.5 units if needed
-            // -------------------------------------------------------------------------------------------------
+            // This rotates the whole robot group. Useful for correcting overall orientation.
+            this.robot.rotation.x = -Math.PI / 2; // Example: Rotate -90 degrees around X.
     
             this.updateStatus('Robot loaded successfully!', 'success');
             document.getElementById('loadButtonText').textContent = 'Load Robot';
@@ -355,41 +396,21 @@ class ProfessionalURDFViewer {
         }
     }
 
-
     setInitialRobotPose() {
         // This function sets the initial positions for your robot's joints.
-        // Replace 'joint_name_1', 'joint_name_2', etc., with the actual names from your URDF.
-        // Adjust the rotation values (in radians) to achieve the desired "active" pose.
-        // Remember: THREE.js uses radians for rotations (Math.PI = 180 degrees).
-
-        // Example for a hypothetical robot with a few joints:
         if (this.joints['joint_shoulder_pan']) {
-            // Rotate around the Z-axis by 45 degrees
             this.joints['joint_shoulder_pan'].rotation.z = Math.PI / 4;
         }
-
         if (this.joints['joint_shoulder_lift']) {
-            // Rotate around the X-axis by -30 degrees
             this.joints['joint_shoulder_lift'].rotation.x = -Math.PI / 6;
         }
-
         if (this.joints['joint_elbow']) {
-            // Rotate around the X-axis by 60 degrees
             this.joints['joint_elbow'].rotation.x = Math.PI / 3;
         }
-
         if (this.joints['joint_wrist_1']) {
-            // Rotate around the Z-axis by 15 degrees
             this.joints['joint_wrist_1'].rotation.z = Math.PI / 12;
         }
-
-        // Add more 'if' blocks for all relevant joints that need an initial pose.
-        // You might need to experiment with the rotation axes (x, y, z) and values
-        // to get the desired "active" look for your specific robot model.
     }
-
-
-
     
     readFile(file) {
         return new Promise((resolve, reject) => {
@@ -422,7 +443,6 @@ class ProfessionalURDFViewer {
         }
     
         // Build the Three.js scene graph hierarchy
-        // Find the root link (one that is not a child of any joint)
         let rootLinkName = null;
         const childLinkNames = new Set(Object.values(this.joints).map(j => j.child));
         for (const linkName in this.links) {
@@ -435,8 +455,6 @@ class ProfessionalURDFViewer {
         if (rootLinkName && this.links[rootLinkName]) {
             this.robot.add(this.links[rootLinkName]);
         } else if (Object.keys(this.links).length > 0) {
-            // If no clear root, just add the first found link to the robot group,
-            // this might not be perfectly hierarchical but prevents an empty scene.
             console.warn("Could not determine a clear root link. Adding first link to scene root.");
             this.robot.add(Object.values(this.links)[0]);
         }
@@ -449,28 +467,17 @@ class ProfessionalURDFViewer {
     
             if (parentLinkGroup && childLinkGroup) {
                 parentLinkGroup.add(childLinkGroup);
-    
-                // Apply joint origin transform to the child link group
-                // It's important that joint.origin is an object {xyz:[], rpy:[]} parsed in parseJoint
-                // The applyOrigin function is designed to handle this object.
-                if (joint.origin) { // Ensure joint.origin exists before passing
+                if (joint.origin) {
                     this.applyOrigin(childLinkGroup, joint.origin);
                 }
-    
-                // Store initial relative position/rotation for prismatic/revolute joints
                 joint.initialPosition = childLinkGroup.position.clone();
                 joint.initialRotation = childLinkGroup.quaternion.clone();
-    
-                // Add axis helper to the child link's coordinate frame
                 const axisHelper = new THREE.ArrowHelper(
                     new THREE.Vector3(...joint.axis).normalize(),
-                    new THREE.Vector3(0, 0, 0), // At the child's origin relative to its parent
-                    0.1, // length
-                    0xff0000, // color
-                    0.05, // headLength
-                    0.02  // headWidth
+                    new THREE.Vector3(0, 0, 0),
+                    0.1, 0xff0000, 0.05, 0.02
                 );
-                childLinkGroup.add(axisHelper); // Add to the child's group
+                childLinkGroup.add(axisHelper);
                 this.axesHelpers.push(axisHelper);
             } else {
                 console.warn(`Missing parent or child link for joint: ${jointName}`);
@@ -482,31 +489,29 @@ class ProfessionalURDFViewer {
 
 
     updateStatsDisplay() {
-    document.getElementById('linkCount').textContent = this.stats.links;
-    document.getElementById('jointCount').textContent = this.stats.joints;
-    
-    // Count triangles
-    let triangleCount = 0;
-    if (this.robot) {
-        this.robot.traverse(child => {
-            if (child.isMesh && child.geometry) {
-                const positions = child.geometry.attributes.position;
-                if (positions) {
-                    triangleCount += positions.count / 3;
+        document.getElementById('linkCount').textContent = this.stats.links;
+        document.getElementById('jointCount').textContent = this.stats.joints;
+        
+        let triangleCount = 0;
+        if (this.robot) {
+            this.robot.traverse(child => {
+                if (child.isMesh && child.geometry) {
+                    const positions = child.geometry.attributes.position;
+                    if (positions) {
+                        triangleCount += positions.count / 3;
+                    }
                 }
-            }
-        });
+            });
+        }
+        this.stats.triangles = Math.floor(triangleCount);
+        document.getElementById('triangleCount').textContent = this.stats.triangles;
     }
-    this.stats.triangles = Math.floor(triangleCount);
-    document.getElementById('triangleCount').textContent = this.stats.triangles;
-  }
 
     async parseLink(linkElement) {
         const name = linkElement.getAttribute('name');
         const linkGroup = new THREE.Group();
         linkGroup.name = name;
         
-        // Parse visual elements
         const visuals = linkElement.getElementsByTagName('visual');
         for (let visual of visuals) {
             const mesh = await this.createVisualMesh(visual);
@@ -516,7 +521,6 @@ class ProfessionalURDFViewer {
         }
         
         this.links[name] = linkGroup;
-        // Links are not added to the robot group yet, they will be attached via joints later.
     }
 
     async createVisualMesh(visual) {
@@ -526,7 +530,6 @@ class ProfessionalURDFViewer {
         let geometry = null;
         let material = this.parseMaterial(visual.getElementsByTagName('material')[0]);
         
-        // Check for mesh geometry
         const meshElement = geometryElement.getElementsByTagName('mesh')[0];
         if (meshElement) {
             geometry = await this.loadMeshGeometry(meshElement);
@@ -540,7 +543,6 @@ class ProfessionalURDFViewer {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
 
-        // Apply origin transform to the mesh within the link
         const origin = visual.getElementsByTagName('origin')[0];
         if (origin) {
             this.applyOrigin(mesh, origin);
@@ -553,37 +555,28 @@ class ProfessionalURDFViewer {
         const filename = meshElement.getAttribute('filename');
         if (!filename) return null;
         
-        // Handle package:// URI if present, otherwise assume relative path
         let meshPath = filename;
         if (meshPath.startsWith('package://')) {
-            // Remove 'package://' and get the actual path relative to the package root
             meshPath = meshPath.substring('package://'.length);
-            // For simplicity, we'll just take the last part of the path for lookup for now
-            // A more robust system would involve mapping package names to actual base paths.
         }
         
         const meshBaseName = meshPath.split('/').pop();
         const meshExtension = meshBaseName.split('.').pop().toLowerCase();
         
-        // Check if already loaded
         if (this.loadedGeometries.has(meshPath)) {
-            // Return a clone to ensure each link gets its own geometry instance
-            // This is important if you modify geometry (e.g., wireframe)
             return this.loadedGeometries.get(meshPath).clone();
         }
         
-        // Try to find the mesh file in the files uploaded by the user
         let meshFile = this.meshFiles.get(meshBaseName);
         if (!meshFile) {
             console.warn(`Mesh file not found in provided files: ${meshPath}. Using fallback cube.`);
-            return new THREE.BoxGeometry(0.1, 0.1, 0.1); // Fallback
+            return new THREE.BoxGeometry(0.1, 0.1, 0.1);
         }
         
         try {
             const geometry = await this.loadMeshFile(meshFile, meshExtension);
-            this.loadedGeometries.set(meshPath, geometry); // Cache the loaded geometry
+            this.loadedGeometries.set(meshPath, geometry);
 
-            // Apply scale if specified by URDF
             const scale = meshElement.getAttribute('scale');
             if (scale && geometry) {
                 const scaleValues = scale.split(' ').map(Number);
@@ -597,79 +590,46 @@ class ProfessionalURDFViewer {
         } catch (error) {
             console.error(`Error loading mesh ${meshPath}:`, error);
             this.updateStatus(`Error loading mesh ${meshBaseName}. Check console.`, 'error');
-            return new THREE.BoxGeometry(0.1, 0.1, 0.1); // Fallback
+            return new THREE.BoxGeometry(0.1, 0.1, 0.1);
         }
     }
 
-    loadMeshFile(file, extension) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            
-            reader.onload = (e) => {
-                try {
-                    let geometry;
-                    if (extension === 'stl') {
-                        const loader = new THREE.STLLoader();
-                        geometry = loader.parse(e.target.result);
-                    } else if (extension === 'obj') {
-                        const loader = new THREE.OBJLoader();
-                        // OBJLoader returns a Group, we need to extract the geometry
-                        const objGroup = loader.parse(e.target.result);
-                        if (objGroup.children.length > 0 && objGroup.children[0].isMesh) {
-                            geometry = objGroup.children[0].geometry;
-                        } else {
-                            throw new Error("OBJ file did not contain a mesh with geometry.");
-                        }
-                    } else if (extension === 'dae') {
-                        const loader = new THREE.ColladaLoader();
-                        // ColladaLoader is async itself, might need a wrapper
-                        // This part demonstrates an async loader within a promise:
-                        loader.parse(e.target.result, (collada) => {
-                            // Collada model usually contains a scene with various meshes
-                            const meshes = [];
-                            collada.scene.traverse((child) => {
-                                if (child.isMesh) {
-                                    meshes.push(child.geometry);
-                                }
-                            });
-                            if (meshes.length > 0) {
-                                // Combine geometries if multiple meshes are found, or take the first
-                                // For simplicity, we'll just return the first geometry found.
-                                // A more robust solution might merge them or create a Group.
-                                resolve(meshes[0]);
-                            } else {
-                                reject(new Error(`DAE file "${file.name}" contained no meshes.`));
-                            }
-                        }, (xhr) => { /* progress */ }, (error) => {
-                            reject(new Error(`Error loading DAE "${file.name}": ${error}`));
-                        });
-                        return; // DAE loader handles resolve/reject internally
-                    } else {
-                        throw new Error(`Unsupported mesh format: .${extension} for file ${file.name}`);
-                    }
-                    
-                    // Ensure geometry has normals for lighting
-                    if (geometry && !geometry.attributes.normal) {
-                        geometry.computeVertexNormals();
-                    }
-                    
-                    resolve(geometry);
-                } catch (error) {
-                    reject(error);
-                }
-            };
-            
-            reader.onerror = reject;
-            
-            // Read as ArrayBuffer for binary formats, Text for others
-            if (extension === 'stl') { // STLLoader can handle both, but ArrayBuffer is common for binary
-                reader.readAsArrayBuffer(file);
-            } else if (extension === 'dae') { // ColladaLoader requires text
-                 reader.readAsText(file);
-            } else { // OBJLoader requires text
-                reader.readAsText(file);
+    // MODIFIED: This function can now handle user-uploaded Files and URL-based objects
+    async loadMeshFile(fileOrDummy, extension) {
+        let content;
+        // Handle user-uploaded files
+        if (fileOrDummy instanceof File) {
+            content = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = e => resolve(e.target.result);
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(fileOrDummy); // Always read as buffer for STL
+            });
+        } 
+        // Handle auto-loaded files via URL
+        else if (fileOrDummy.url) {
+            const response = await fetch(fileOrDummy.url);
+            if (!response.ok) {
+                throw new Error(`Failed to fetch mesh from URL: ${fileOrDummy.url} - ${response.statusText}`);
             }
-        });
+            content = await response.arrayBuffer(); // Get content as an ArrayBuffer for STL
+        } else {
+            throw new Error(`Invalid file or dummy object provided to loadMeshFile: ${fileOrDummy}`);
+        }
+
+        try {
+            let geometry;
+            if (extension === 'stl') {
+                const loader = new THREE.STLLoader();
+                geometry = loader.parse(content);
+                geometry.computeVertexNormals(); // Ensure proper lighting
+            }
+            // Add loaders for other formats like OBJ or DAE here if needed
+            // else if (extension === 'obj') { ... }
+            return geometry;
+        } catch (error) {
+            throw error;
+        }
     }
 
     parseGeometry(geometryElement) {
@@ -683,10 +643,8 @@ class ProfessionalURDFViewer {
         if (cylinder) {
             const radius = parseFloat(cylinder.getAttribute('radius'));
             const length = parseFloat(cylinder.getAttribute('length'));
-            // Cylinder in Three.js is aligned with Y-axis, URDF typically Z-axis.
-            // Rotate to align with Z-axis if necessary (visual only, not part of joint transform)
             const geometry = new THREE.CylinderGeometry(radius, radius, length, 32);
-            geometry.rotateX(Math.PI / 2); // Rotate to align with Z-axis
+            geometry.rotateX(Math.PI / 2);
             return geometry;
         }
         
@@ -702,10 +660,10 @@ class ProfessionalURDFViewer {
 
     parseMaterial(materialElement) {
         const material = new THREE.MeshStandardMaterial({
-            color: 0x888888, // Default grey
+            color: 0x888888,
             metalness: 0.2,
             roughness: 0.7,
-            envMapIntensity: 0.9 // For more realistic PBR materials
+            envMapIntensity: 0.9
         });
         
         if (materialElement) {
@@ -718,7 +676,6 @@ class ProfessionalURDFViewer {
                     material.opacity = rgba[3];
                 }
             }
-            // TODO: Handle texture element if needed
         }
         
         return material;
@@ -736,97 +693,65 @@ class ProfessionalURDFViewer {
         }
         
         const joint = {
-            name: name,
-            type: type,
-            parent: parent,
-            child: child,
-            currentValue: 0,
-            origin: { // This origin object will store the parsed values, not the DOM element
-                xyz: [0, 0, 0],
-                rpy: [0, 0, 0]
-            }
+            name: name, type: type, parent: parent, child: child, currentValue: 0,
+            origin: { xyz: [0, 0, 0], rpy: [0, 0, 0] }
         };
         
-        // Parse origin
-        const originElement = jointElement.getElementsByTagName('origin')[0]; // <--- Get the actual DOM element
-        if (originElement) { // <--- Check if it exists
-            if (originElement.hasAttribute('xyz')) {
-                joint.origin.xyz = originElement.getAttribute('xyz').split(' ').map(Number);
-            }
-            if (originElement.hasAttribute('rpy')) {
-                joint.origin.rpy = originElement.getAttribute('rpy').split(' ').map(Number);
-            }
+        const originElement = jointElement.getElementsByTagName('origin')[0];
+        if (originElement) {
+            if (originElement.hasAttribute('xyz')) joint.origin.xyz = originElement.getAttribute('xyz').split(' ').map(Number);
+            if (originElement.hasAttribute('rpy')) joint.origin.rpy = originElement.getAttribute('rpy').split(' ').map(Number);
         }
         
-        // Parse axis
         const axis = jointElement.getElementsByTagName('axis')[0];
-        if (axis) {
-            joint.axis = axis.getAttribute('xyz').split(' ').map(Number);
-        } else {
-            joint.axis = [1, 0, 0]; // Default axis
-        }
+        joint.axis = axis ? axis.getAttribute('xyz').split(' ').map(Number) : [1, 0, 0];
         
-        // Parse limits
         const limit = jointElement.getElementsByTagName('limit')[0];
         if (limit) {
             joint.lower = parseFloat(limit.getAttribute('lower') || 0);
             joint.upper = parseFloat(limit.getAttribute('upper') || 0);
-            // Adjust for continuous joints if limits are not strictly defined
             if (type === 'continuous') {
-                joint.lower = -Math.PI * 2; // Arbitrarily large range
+                joint.lower = -Math.PI * 2;
                 joint.upper = Math.PI * 2;
             }
-        } else {
-            // Default limits for revolute/prismatic if not specified
-            if (type === 'revolute') {
-                joint.lower = -Math.PI;
-                joint.upper = Math.PI;
-            } else if (type === 'prismatic') {
-                joint.lower = -0.5; // Arbitrary small range
-                joint.upper = 0.5;
-            }
+        } else if (type === 'revolute') {
+            joint.lower = -Math.PI; joint.upper = Math.PI;
+        } else if (type === 'prismatic') {
+            joint.lower = -0.5; joint.upper = 0.5;
         }
         
         this.joints[name] = joint;
     }
 
     applyOrigin(object, originData) {
-        let xyz = [0, 0, 0];
-        let rpy = [0, 0, 0];
+        let xyz = [0, 0, 0], rpy = [0, 0, 0];
     
-        // Check if originData is a DOM element (as it would be for visual/collision origins)
         if (originData instanceof Element) {
-            if (originData.hasAttribute('xyz')) {
-                xyz = originData.getAttribute('xyz').split(' ').map(Number);
-            }
-            if (originData.hasAttribute('rpy')) {
-                rpy = originData.getAttribute('rpy').split(' ').map(Number);
-            }
+            if (originData.hasAttribute('xyz')) xyz = originData.getAttribute('xyz').split(' ').map(Number);
+            if (originData.hasAttribute('rpy')) rpy = originData.getAttribute('rpy').split(' ').map(Number);
         } 
-        // Check if originData is a parsed object (as it would be for joint origins)
         else if (originData && typeof originData === 'object' && Array.isArray(originData.xyz) && Array.isArray(originData.rpy)) {
             xyz = originData.xyz;
             rpy = originData.rpy;
         } else {
-            // No valid origin data provided, use default (no transformation)
             object.position.set(0, 0, 0);
-            object.rotation.set(0, 0, 0, 'ZYX'); // Set default rotation with correct Euler order
+            object.rotation.set(0, 0, 0, 'ZYX');
             return;
         }
         
         object.position.set(xyz[0], xyz[1], xyz[2]);
-        object.rotation.order = 'ZYX'; // Set Euler order to ZYX for URDF compatibility
+        object.rotation.order = 'ZYX';
         object.rotation.set(rpy[0], rpy[1], rpy[2]);
     }
 
     createJointControls() {
         const controlsDiv = document.getElementById('jointControls');
-        controlsDiv.innerHTML = ''; // Clear previous controls
+        controlsDiv.innerHTML = '';
         
         Object.keys(this.joints).forEach(jointName => {
             const joint = this.joints[jointName];
             
-            if (joint.type === 'revolute' || joint.type === 'continuous' || joint.type === 'prismatic') {
+            if (['revolute', 'continuous', 'prismatic'].includes(joint.type)) {
                 const controlDiv = document.createElement('div');
                 controlDiv.className = 'joint-control';
                 
@@ -837,8 +762,8 @@ class ProfessionalURDFViewer {
                 slider.type = 'range';
                 slider.min = joint.lower;
                 slider.max = joint.upper;
-                slider.step = (joint.upper - joint.lower) / 1000; // More fine-grained steps
-                slider.value = 0; // Initial value
+                slider.step = (joint.upper - joint.lower) / 1000;
+                slider.value = 0;
                 
                 const valueDisplay = document.createElement('span');
                 valueDisplay.className = 'value';
@@ -856,7 +781,7 @@ class ProfessionalURDFViewer {
                 controlsDiv.appendChild(controlDiv);
                 
                 this.jointControls[jointName] = slider;
-                this.updateJoint(jointName, 0); // Initialize joint position
+                this.updateJoint(jointName, 0);
             }
         });
     }
@@ -867,27 +792,31 @@ class ProfessionalURDFViewer {
         
         const childLink = this.links[joint.child];
         
-        // Reset to initial position/rotation relative to parent (due to joint origin)
         childLink.position.copy(joint.initialPosition);
         childLink.quaternion.copy(joint.initialRotation);
 
+        const axisVector = new THREE.Vector3(...joint.axis).normalize();
+
         if (joint.type === 'revolute' || joint.type === 'continuous') {
-            const axis = new THREE.Vector3(...joint.axis).normalize();
-            // childLink.rotateOnWorldAxis(axis, value); // Rotate around the joint's axis
-
-            const axisVector = new THREE.Vector3(...joint.axis).normalize();
             const quaternion = new THREE.Quaternion().setFromAxisAngle(axisVector, value);
-            childLink.quaternion.multiplyQuaternions(joint.initialRotation, quaternion);
-
+            childLink.quaternion.premultiply(quaternion);
         } else if (joint.type === 'prismatic') {
-            const axis = new THREE.Vector3(...joint.axis).normalize();
-            // Prismatic joint translates along its axis
-            const translationVector = axis.multiplyScalar(value);
-            childLink.position.add(translationVector);
+            childLink.position.addScaledVector(axisVector, value);
         }
         
         joint.currentValue = value;
+
+        // Also update the slider in the UI
+        if(this.jointControls[jointName]) {
+            this.jointControls[jointName].value = value;
+            // Update the text display next to the slider
+            const valueDisplay = this.jointControls[jointName].nextElementSibling;
+            if (valueDisplay && valueDisplay.classList.contains('value')) {
+                valueDisplay.textContent = value.toFixed(2);
+            }
+        }
     }
+
 
     toggleAxes(show) {
         this.axesHelpers.forEach(helper => {
@@ -899,13 +828,7 @@ class ProfessionalURDFViewer {
         if (this.robot) {
             this.robot.traverse(child => {
                 if (child.isMesh && child.material) {
-                    if (Array.isArray(child.material)) {
-                        child.material.forEach(mat => {
-                            if (mat.isMaterial) mat.wireframe = wireframe;
-                        });
-                    } else if (child.material.isMaterial) {
-                        child.material.wireframe = wireframe;
-                    }
+                    child.material.wireframe = wireframe;
                 }
             });
         }
@@ -936,7 +859,6 @@ class ProfessionalURDFViewer {
         const fov = this.camera.fov * (Math.PI / 180);
         let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2));
         
-        // Add some padding
         cameraZ *= 1.5; 
         
         this.camera.position.set(center.x + cameraZ, center.y + cameraZ, center.z + cameraZ);
@@ -952,28 +874,27 @@ class ProfessionalURDFViewer {
     animate() {
         requestAnimationFrame(() => this.animate());
 
-        if (this.autoRotateEnabled) {
-            this.robot.rotation.z += 0.005; // Gentle rotation
+        if (this.autoRotateEnabled && this.robot) {
+            this.robot.rotation.y += 0.005; 
         }
 
-        // This line is crucial for rendering the 3D scene
         this.renderer.render(this.scene, this.camera);
     }
 }
 
-
-
-
-// Ensure the ProfessionalURDFViewer is instantiated, typically at the end of the file
+// MODIFIED: Ensure the ProfessionalURDFViewer is instantiated and the auto-loader is called
 window.addEventListener('DOMContentLoaded', () => {
     window.viewer = new ProfessionalURDFViewer();
+    // Automatically load the specified robot when the page is ready
+    window.viewer.loadSOARM100();
 });
+
 
 // Handle window resize
 window.addEventListener('resize', () => {
     if (window.viewer) {
-        window.viewer.camera.aspect = (window.innerWidth - 350) / window.innerHeight; // Adjust for sidebar
+        window.viewer.camera.aspect = (window.innerWidth - 350) / window.innerHeight;
         window.viewer.camera.updateProjectionMatrix();
-        window.viewer.renderer.setSize(window.innerWidth - 350, window.innerHeight); // Adjust for sidebar
+        window.viewer.renderer.setSize(window.innerWidth - 350, window.innerHeight);
     }
 });
